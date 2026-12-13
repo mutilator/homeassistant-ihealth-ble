@@ -37,7 +37,7 @@ from .const import (
     RETRY_AFTER_FAILURE_SECONDS,
     STORAGE_VERSION,
 )
-from .devices import MODELS
+from .devices import MODELS, from_device_info
 from .models import DeviceModel, Reading, SyncData
 from .session import DeviceInfo, IHealthError, IHealthSession
 
@@ -57,6 +57,18 @@ class IHealthData:
     firmware: str | None = None
     hardware: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+
+
+class ModelMismatch(IHealthError):
+    """The device says it is a different supported model than the entry assumed."""
+
+    def __init__(self, actual: DeviceModel, assumed: DeviceModel) -> None:
+        """Remember which model the device really is."""
+        super().__init__(
+            f"Set up as a {assumed.model}, but the device reports itself as a "
+            f"{actual.model}; correcting the entry"
+        )
+        self.actual = actual
 
 
 def _reading_from_dict(d: dict[str, Any] | None) -> Reading | None:
@@ -178,6 +190,9 @@ class IHealthCoordinator(ActiveBluetoothDataUpdateCoordinator[IHealthData]):
         try:
             session = IHealthSession(client, self.model, dt_util.get_default_time_zone())
             info = await session.device_info()
+            actual = from_device_info(info.model, info.protocol)
+            if actual is not None and actual is not self.model:
+                raise ModelMismatch(actual, self.model)
             if not self.model.accepts_protocol(info.protocol):
                 raise IHealthError(
                     f"This doesn't look like a {self.model.model}: it reports protocol "
@@ -195,6 +210,13 @@ class IHealthCoordinator(ActiveBluetoothDataUpdateCoordinator[IHealthData]):
         async with self._lock:
             try:
                 result, info = await self._async_read_device()
+            except ModelMismatch as err:
+                # Nothing but Device Information was read; fix the entry and reload.
+                _LOGGER.warning("%s: %s", self.address, err)
+                self.config_entry.async_create_background_task(
+                    self.hass, self._async_correct_model(err.actual), "ihealth_ble model correction"
+                )
+                raise BleakError(str(err)) from err
             except (IHealthError, TimeoutError, HomeAssistantError) as err:
                 # The base class logs BleakError once, without a traceback.
                 raise BleakError(str(err)) from err
@@ -202,6 +224,26 @@ class IHealthCoordinator(ActiveBluetoothDataUpdateCoordinator[IHealthData]):
         self._update_device_registry()
         await self._async_save()
         return self.data
+
+    async def _async_correct_model(self, model: DeviceModel) -> None:
+        """Re-point the entry at the model the device really is, then reload it.
+
+        Several models share a Bluetooth service, and an advertisement often
+        lacks the name that tells them apart, so an entry can start out wrong.
+        Runs once the poll that found it has fully finished, so the reload
+        cleans up after it.
+        """
+        async with self._debounced_poll.async_lock():
+            pass
+        entry = self.config_entry
+        old = self.model.model
+        title = model.model + entry.title[len(old) :] if entry.title.startswith(old) else entry.title
+        self.hass.config_entries.async_update_entry(
+            entry, title=title, data={**entry.data, CONF_MODEL: model.model}
+        )
+        if (device := self._device()) is not None:
+            dr.async_get(self.hass).async_update_device(device.id, model=model.model, name=title)
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
     # ---------- merging ----------
     def _merge(self, result: SyncData, info: DeviceInfo) -> None:

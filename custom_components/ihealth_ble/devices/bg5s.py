@@ -208,7 +208,7 @@ MODEL = DeviceModel(
     key=KEY,
     kinds=(GLUCOSE,),
     sync=sync,
-    # Anything on this service not named like a KN-550BT; a KN-550BT reports
-    # protocol "com.jiuan.BPAV21", so refuse that.
+    # Shares its service with the KN-550BT, which reports protocol
+    # "com.jiuan.BPAV21": refuse that.
     protocol_excludes=("com.jiuan.BPAV",),
 )

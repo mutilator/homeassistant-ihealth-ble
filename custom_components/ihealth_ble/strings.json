@@ -10,6 +10,13 @@
       },
       "bluetooth_confirm": {
         "description": "Set up {name} ({kind})?"
+      },
+      "pick_model": {
+        "title": "Which device is this?",
+        "description": "The iHealth device at {address} shares its Bluetooth service with other iHealth models, and its name didn't come through, so it can't be told apart automatically. Choose which device it is. If you choose wrong, it is corrected automatically on its first sync.",
+        "data": {
+          "model": "Device"
+        }
       }
     },
     "abort": {

@@ -9,20 +9,21 @@ from bleak.exc import BleakError
 import pytest
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import CONF_ADDRESS, STATE_UNKNOWN
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info_bleak
 
 from custom_components.ihealth_ble import session as session_mod
-from custom_components.ihealth_ble.const import DOMAIN
+from custom_components.ihealth_ble.const import CONF_MODEL, DOMAIN
 from custom_components.ihealth_ble.devices import kn550bt
 from custom_components.ihealth_ble.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 
-from .conftest import ADDRESS, READING_1, FakeMonitor, record, setup_and_poll
+from .conftest import ADDRESS, READING_1, FakeMonitor, record, service_info, setup_and_poll
 
 pytestmark = pytest.mark.usefixtures("enable_bluetooth", "eastern_time")
 
@@ -206,6 +207,50 @@ async def test_unsupported_protocol(
     await setup_and_poll(hass, config_entry)
     assert config_entry.runtime_data.last_poll_successful is False
     assert fake_monitor.commands == []
+
+
+async def test_wrong_model_is_corrected(
+    hass: HomeAssistant,
+    fake_monitor: FakeMonitor,
+    mock_connect: Any,
+) -> None:
+    """The user's case: a KN-550BT set up as a BG5S fixes itself on its first wake."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ADDRESS,
+        title="BG5S 5566",
+        data={CONF_ADDRESS: ADDRESS, CONF_MODEL: "BG5S"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    assert registry.async_get("sensor.bg5s_5566_glucose") is not None
+
+    # The monitor wakes up and advertises (without its name).
+    inject_bluetooth_service_info_bleak(hass, service_info(name=ADDRESS))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # No BG5S command (type byte 0xA2) ever reached the monitor: the BG5S pass
+    # stopped after Device Information, and the reloaded entry synced as a KN-550BT.
+    assert entry.data[CONF_MODEL] == "KN-550BT"
+    assert {w[4] for w in fake_monitor.writes if w[0] == 0xB0} == {0xA1}
+    assert entry.title == "KN-550BT 5566"
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.model.model == "KN-550BT"
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert (device.model, device.name) == ("KN-550BT", "KN-550BT 5566")
+    # The glucose sensor is gone; blood pressure sensors exist.
+    assert registry.async_get("sensor.bg5s_5566_glucose") is None
+    keys = {e.unique_id.removeprefix(f"{ADDRESS}_") for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
+    assert {"systolic", "diastolic", "pulse"} <= keys and "glucose" not in keys
+
+    # The reloaded entry synced as a KN-550BT while the monitor was still awake.
+    assert fake_monitor.command_ids[:3] == [0xFA, 0xFC, 0x21]
+    assert hass.states.get("sensor.kn_550bt_5566_systolic").state == "126"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 async def test_future_readings_ignored(

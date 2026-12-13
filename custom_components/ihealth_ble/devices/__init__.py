@@ -5,14 +5,12 @@ Pure Python (no Home Assistant or bleak imports), Python 3.9 compatible.
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, List, Optional
 
 from ..models import DeviceModel
 from ..transport import service_uuid
 from . import bg1a, bg1s, bg5s, hs2s, kd723, kn550bt, po1, pt3sbt
 
-# Order matters where models share a service: those that need a name match
-# come before any that take the rest of that service.
 MODELS: Dict[str, DeviceModel] = {
     m.model: m
     for m in (
@@ -37,23 +35,48 @@ LEGACY_SERVICE_UUIDS = (
 )
 
 
-def identify(name: Optional[str], service_uuids: Iterable[str]) -> Optional[DeviceModel]:
-    """Match an advertisement to a supported model, or None.
+def _name_match(model: DeviceModel, name: Optional[str]) -> int:
+    """Length of the longest of the model's name prefixes that `name` starts with (0: none)."""
+    lowered = (name or "").lower()
+    return max((len(p) for p in model.local_names if lowered.startswith(p.lower())), default=0)
 
-    A model with a service UUID of its own is recognised by that alone (its
-    advertised name isn't documented). Where models share a service, the
-    advertised name decides. Without service UUIDs (e.g. passive scanning),
-    the name alone is used.
+
+def candidates(name: Optional[str], service_uuids: Iterable[str]) -> List[DeviceModel]:
+    """Every supported model an advertisement could be.
+
+    The service UUID narrows it down; where several models share a service
+    (the KN-550BT and the BG5S), the advertised name decides if it names one
+    of them. Home Assistant often doesn't see the name (it may only be in the
+    scan response), so otherwise all of them stay candidates rather than one
+    being guessed. Without service UUIDs, only a name match counts.
     """
     uuids = {u.lower() for u in service_uuids}
     if uuids & set(LEGACY_SERVICE_UUIDS):
-        return None
+        return []
+    pool = [m for m in MODELS.values() if service_uuid(m.service_suffix) in uuids]
+    best = max((_name_match(m, name) for m in (pool or MODELS.values())), default=0)
+    if best:
+        return [m for m in (pool or MODELS.values()) if _name_match(m, name) == best]
+    return pool
+
+
+def identify(name: Optional[str], service_uuids: Iterable[str]) -> Optional[DeviceModel]:
+    """The model an advertisement belongs to, or None if unknown or ambiguous."""
+    found = candidates(name, service_uuids)
+    return found[0] if len(found) == 1 else None
+
+
+def from_device_info(model_number: Optional[str], protocol: Optional[str]) -> Optional[DeviceModel]:
+    """The model a connected device reports in Device Information, if it names one.
+
+    This is authoritative where the advertisement was ambiguous: e.g. a KN-550BT
+    reports model "KN-550BT" and protocol "com.jiuan.BPAV21".
+    """
+    best = max((_name_match(m, model_number) for m in MODELS.values()), default=0)
+    if best:
+        return next(m for m in MODELS.values() if _name_match(m, model_number) == best)
     for model in MODELS.values():
-        name_ok = any((name or "").startswith(prefix) for prefix in model.local_names)
-        if service_uuid(model.service_suffix) in uuids:
-            if name_ok or not model.name_required:
-                return model
-        elif not uuids and name_ok:
+        if protocol and model.protocol_prefixes and protocol.startswith(model.protocol_prefixes):
             return model
     return None
 

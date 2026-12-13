@@ -7,7 +7,15 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.ihealth_ble import session as session_mod
-from custom_components.ihealth_ble.devices import identify, is_legacy, kn550bt
+from custom_components.ihealth_ble.devices import (
+    bg5s,
+    candidates,
+    from_device_info,
+    hs2s,
+    identify,
+    is_legacy,
+    kn550bt,
+)
 from custom_components.ihealth_ble.session import (
     IHealthAuthError,
     IHealthError,
@@ -122,9 +130,37 @@ def test_identify_models() -> None:
     dev = service_uuid("646576000000")
     assert identify("KN-550BT", [dev]) is kn550bt.MODEL
     assert identify("KN-550BT", []) is kn550bt.MODEL
+    assert identify("kn-550bt", [dev]) is kn550bt.MODEL  # case doesn't matter
+    assert identify("BG5S 1234", [dev]) is bg5s.MODEL
     assert identify("KN-550BT", [service_uuid("425041563231")]) is None
     assert is_legacy([service_uuid("425041563231")])
     assert identify("Govee_H5074", []) is None
+    # A unique service needs no name.
+    assert identify("", [service_uuid("485332533032")]) is hs2s.HS2S_PRO_MODEL
+
+
+def test_shared_service_without_a_name_is_ambiguous() -> None:
+    """What Home Assistant saw from the user's KN-550BT: the shared service, and the
+    address where the name should be. It must not be guessed to be a BG5S."""
+    dev = service_uuid("646576000000")
+    for name in ("00:4D:32:57:B1:D3", "", None, "iHealth Track"):
+        assert identify(name, [dev]) is None
+        assert sorted(m.model for m in candidates(name, [dev])) == ["BG5S", "KN-550BT"]
+
+
+def test_longest_name_prefix_wins() -> None:
+    """ "HS2S Pro" is not taken for an "HS2S"."""
+    assert identify("HS2S Pro", []) is hs2s.HS2S_PRO_MODEL
+    assert identify("HS2S", []) is hs2s.HS2S_MODEL
+
+
+def test_device_information_names_the_model() -> None:
+    """Once connected, Device Information settles it (values from the real KN-550BT)."""
+    assert from_device_info("KN-550BT", "com.jiuan.BPAV21") is kn550bt.MODEL
+    assert from_device_info(None, "com.jiuan.BPAV21") is kn550bt.MODEL
+    assert from_device_info("HS2S PRO 11070", None) is hs2s.HS2S_PRO_MODEL
+    assert from_device_info("HS2S 11070", None) is hs2s.HS2S_MODEL
+    assert from_device_info("Something", "com.jiuan.XYZ") is None
 
 
 async def started(device: FakeMonitor) -> IHealthSession:

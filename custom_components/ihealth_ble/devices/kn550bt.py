@@ -210,7 +210,5 @@ MODEL = DeviceModel(
     errors=ERRORS,
     # Firmware 3.0.8 has no battery gauge; the sensor starts disabled.
     has_battery=False,
-    # The BG5S advertises the same service.
-    name_required=True,
     verified=True,
 )

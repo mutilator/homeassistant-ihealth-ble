@@ -85,12 +85,47 @@ async def test_user_picks_monitor(hass: HomeAssistant) -> None:
     assert result["data"][CONF_MODEL] == "KN-550BT"
 
 
+async def test_bluetooth_discovery_without_name_asks_which(hass: HomeAssistant) -> None:
+    """The user's case: the shared service, and the address where the name should be."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(name=ADDRESS)
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pick_model"
+    assert set(result["data_schema"].schema[CONF_MODEL].container) == {"KN-550BT", "BG5S"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MODEL: "KN-550BT"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TITLE
+    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_MODEL: "KN-550BT"}
+
+
+async def test_user_step_ambiguous_device(hass: HomeAssistant) -> None:
+    """Picking an ambiguous device by hand also asks which model it is."""
+    with patch(DISCOVERED, return_value=[service_info(name=ADDRESS)]):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+    assert result["data_schema"].schema[CONF_ADDRESS].container == {
+        ADDRESS: "iHealth 5566 (KN-550BT or BG5S)"
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_ADDRESS: ADDRESS}
+    )
+    assert result["step_id"] == "pick_model"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MODEL: "KN-550BT"}
+    )
+    assert result["data"][CONF_MODEL] == "KN-550BT"
+
+
 async def test_bluetooth_discovery_unknown_name(hass: HomeAssistant) -> None:
     """An advertisement that matches no model is turned away."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_BLUETOOTH},
-        data=service_info(name="KN-999XX", uuids=[]),
+        data=service_info(name="KN-999XX", uuids=[]),  # no service, unknown name
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_supported"

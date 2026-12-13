@@ -27,6 +27,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -284,7 +285,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensors."""
     coordinator = entry.runtime_data
-    async_add_entities(IHealthSensor(coordinator, d) for d in _descriptions(coordinator))
+    descriptions = _descriptions(coordinator)
+    # Drop sensors this model doesn't have, e.g. after the entry's model was
+    # corrected (a KN-550BT first taken for a BG5S leaves glucose sensors behind).
+    wanted = {f"{coordinator.address}_{d.key}" for d in descriptions}
+    registry = er.async_get(hass)
+    for stale in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if stale.domain == "sensor" and stale.unique_id not in wanted:
+            registry.async_remove(stale.entity_id)
+    async_add_entities(IHealthSensor(coordinator, d) for d in descriptions)
 
 
 class IHealthSensor(IHealthEntity, SensorEntity):

@@ -77,8 +77,6 @@ class DeviceModel:
     has_battery: bool = True
     # The device reports how many readings it stores.
     has_memory_count: bool = True
-    # The advertised name must match too: for services several models share.
-    name_required: bool = False
     # Verified on real hardware. False means implemented from the SDK only.
     verified: bool = False
 
