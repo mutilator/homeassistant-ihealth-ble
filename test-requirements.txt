@@ -1,0 +1,32 @@
+# Test dependencies for the iHealth Bluetooth integration.
+# Official Home Assistant test helpers; pins the matching homeassistant release.
+pytest-homeassistant>=2026.11.1
+pytest-cov>=4.0.0
+# Requirements of HA's bluetooth component and its dependency tree, which
+# pytest-homeassistant does not install (versions as pinned by HA 2026.11.1).
+aiousbwatcher==1.1.2
+serialx==1.15.1
+aiohasupervisor==0.8.1
+bleak==3.0.2
+bleak-retry-connector==4.7.1
+bluetooth-adapters==2.4.0
+bluetooth-auto-recovery==1.6.4
+bluetooth-data-tools==1.29.24
+dbus-fast==5.0.22
+habluetooth==7.1.2
+aioesphomeapi==46.25.0
+bleak-esphome==4.0.0
+esphome-dashboard-api==1.4.0
+aioshelly==14.0.1
+aioruuvigateway==0.1.0
+bleak-smlight==1.1.0
+pysmlight==0.5.3
+zeroconf==0.152.0
+ifaddr==0.2.0
+ha-ffmpeg==3.2.2
+hassil==3.12.1
+home-assistant-intents==2026.10.27
+gazetteer-matcher==1.1.0
+mutagen==1.48.1
+pymicro-vad==1.0.1
+pyspeex-noise==1.0.2

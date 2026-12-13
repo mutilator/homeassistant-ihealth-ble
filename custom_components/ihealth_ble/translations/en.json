@@ -1,0 +1,97 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Choose the device to set up. iHealth devices only show up while they are awake: use the device (or press its button) first.",
+        "data": {
+          "address": "Device"
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "Set up {name} ({kind})?"
+      }
+    },
+    "abort": {
+      "already_configured": "This device is already configured.",
+      "already_in_progress": "Setup of this device is already in progress.",
+      "no_devices_found": "No supported iHealth device was found in Bluetooth range. Use the device or press its button to wake it, then try again.",
+      "not_supported": "This iHealth device is not supported.",
+      "legacy_model": "This is an older iHealth model that uses an earlier Bluetooth protocol, which this integration does not support."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "systolic": {
+        "name": "Systolic"
+      },
+      "diastolic": {
+        "name": "Diastolic"
+      },
+      "pulse": {
+        "name": "Pulse"
+      },
+      "last_measurement": {
+        "name": "Last measurement",
+        "state_attributes": {
+          "irregular_heartbeat": {
+            "name": "Irregular heartbeat"
+          },
+          "body_movement": {
+            "name": "Body movement"
+          },
+          "time_uncertain": {
+            "name": "Time uncertain"
+          },
+          "user_slot": {
+            "name": "User slot"
+          }
+        }
+      },
+      "stored_readings": {
+        "name": "Stored readings"
+      },
+      "last_sync": {
+        "name": "Last sync"
+      },
+      "glucose": {
+        "name": "Glucose"
+      },
+      "body_temperature": {
+        "name": "Body temperature"
+      },
+      "spo2": {
+        "name": "Blood oxygen"
+      },
+      "perfusion_index": {
+        "name": "Perfusion index"
+      },
+      "body_fat": {
+        "name": "Body fat"
+      },
+      "muscle_mass": {
+        "name": "Muscle mass"
+      },
+      "bone_mass": {
+        "name": "Bone mass"
+      },
+      "body_water": {
+        "name": "Body water"
+      },
+      "protein": {
+        "name": "Protein"
+      },
+      "visceral_fat": {
+        "name": "Visceral fat"
+      },
+      "bmi": {
+        "name": "BMI"
+      }
+    }
+  },
+  "exceptions": {
+    "not_in_range": {
+      "message": "The device is not in Bluetooth range, or is asleep."
+    }
+  }
+}

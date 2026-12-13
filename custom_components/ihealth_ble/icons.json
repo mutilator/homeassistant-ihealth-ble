@@ -1,0 +1,57 @@
+{
+  "entity": {
+    "sensor": {
+      "systolic": {
+        "default": "mdi:heart-pulse"
+      },
+      "diastolic": {
+        "default": "mdi:heart-pulse"
+      },
+      "pulse": {
+        "default": "mdi:pulse"
+      },
+      "last_measurement": {
+        "default": "mdi:clock-check-outline"
+      },
+      "stored_readings": {
+        "default": "mdi:database"
+      },
+      "last_sync": {
+        "default": "mdi:sync"
+      },
+      "glucose": {
+        "default": "mdi:water"
+      },
+      "body_temperature": {
+        "default": "mdi:thermometer"
+      },
+      "spo2": {
+        "default": "mdi:water-percent"
+      },
+      "perfusion_index": {
+        "default": "mdi:heart-flash"
+      },
+      "body_fat": {
+        "default": "mdi:percent"
+      },
+      "muscle_mass": {
+        "default": "mdi:arm-flex"
+      },
+      "bone_mass": {
+        "default": "mdi:bone"
+      },
+      "body_water": {
+        "default": "mdi:water"
+      },
+      "protein": {
+        "default": "mdi:food-steak"
+      },
+      "visceral_fat": {
+        "default": "mdi:stomach"
+      },
+      "bmi": {
+        "default": "mdi:human"
+      }
+    }
+  }
+}

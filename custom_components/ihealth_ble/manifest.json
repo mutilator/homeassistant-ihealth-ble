@@ -1,0 +1,58 @@
+{
+  "domain": "ihealth_ble",
+  "name": "iHealth Bluetooth",
+  "bluetooth": [
+    {
+      "local_name": "KN-550BT*",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-646576000000",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-424756343300",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-424756343400",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-505433534254",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-425056333000",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-504f31000000",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-424653563232",
+      "connectable": true
+    },
+    {
+      "service_uuid": "636f6d2e-6a69-7561-6e2e-485332533032",
+      "connectable": true
+    }
+  ],
+  "categories": [
+    "health_wellbeing"
+  ],
+  "codeowners": [
+    "@mutilator"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "documentation": "https://github.com/mutilator/homeassistant-ihealth-ble",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/mutilator/homeassistant-ihealth-ble/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
