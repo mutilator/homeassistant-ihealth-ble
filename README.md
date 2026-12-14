@@ -52,6 +52,10 @@ Polling stops while the device sleeps, so nothing drains its batteries. On the K
 
 Each device gets sensors for what it measures, plus **Last measurement** (when the latest reading was taken, with that reading's flags as attributes) and diagnostics.
 
+![KN-550BT sensors in Home Assistant: systolic, diastolic, pulse and last measurement, plus battery, last sync and stored readings as diagnostics](docs/images/entities.png)
+
+_A KN-550BT in Home Assistant. Battery is normally disabled on this model, because firmware 3.0.8 doesn't report a level._
+
 | Device type | Sensors | Attributes on "Last measurement" |
 |---|---|---|
 | Blood pressure | Systolic, Diastolic (mmHg), Pulse (bpm) | `irregular_heartbeat`, `body_movement`, `time_uncertain` |
