@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 from typing import Any
 
 from bleak.exc import BleakError
@@ -23,7 +24,15 @@ from custom_components.ihealth_ble.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 
-from .conftest import ADDRESS, READING_1, FakeMonitor, record, service_info, setup_and_poll
+from .conftest import (
+    ADDRESS,
+    READING_1,
+    TITLE,
+    FakeMonitor,
+    record,
+    service_info,
+    setup_and_poll,
+)
 
 pytestmark = pytest.mark.usefixtures("enable_bluetooth", "eastern_time")
 
@@ -285,10 +294,19 @@ async def test_unload_and_remove(
 async def test_diagnostics(
     hass: HomeAssistant, config_entry: MockConfigEntry, mock_connect: Any
 ) -> None:
-    """Diagnostics include the latest reading and versions."""
+    """Diagnostics say whether syncing works, without health data or the address."""
     await setup_and_poll(hass, config_entry)
     diag = await async_get_config_entry_diagnostics(hass, config_entry)
     assert diag["last_poll_successful"] is True
-    assert diag["data"]["latest"]["blood_pressure"]["values"]["systolic"] == 126
+    assert diag["model"] == "KN-550BT"
     assert diag["verified_model"] is True
     assert diag["data"]["firmware"] == "3.0.8"
+    assert diag["data"]["stored_readings"] == 3
+    assert diag["data"]["last_measured"] == {"blood_pressure": "2026-01-21T07:30:15-05:00"}
+    assert set(diag) == {"model", "verified_model", "advertising", "last_poll_successful", "data"}
+    assert set(diag["data"]) == {
+        "last_measured", "stored_readings", "battery", "last_sync", "firmware", "hardware"
+    }
+    dumped = json.dumps(diag)
+    for leak in ("systolic", "diastolic", "pulse", "irregular", TITLE, ADDRESS):
+        assert leak not in dumped, leak

@@ -4,9 +4,14 @@ UNVERIFIED: implemented from the SDK (``Pt3sbtInsSet``, ``Pt3sbtControl``, iOS
 ``PT3SBT.h`` and library disassembly) only. Nobody has run it against a real
 thermometer yet.
 
-Each sync sets the clock (the vendor says to on every connection, before
-reading memory), reads battery, unit and the stored records (paged with 0x06),
-then waits briefly for a live measurement (0x08).
+Each sync reads battery, unit and the stored records (paged with 0x06), then
+waits briefly for a live measurement (0x08), which it acknowledges as the SDK
+does. Nothing else is written.
+
+Not sent until verified on real hardware: 0x01 (set the clock). The vendor
+says to set it on every connection; until this is verified, records keep the
+thermometer's own time (set by the iHealth app), and those dated before 2020
+are marked time_uncertain.
 
 Never sent: 0x07 (delete records), 0x03 (set unit), 0x09 (factory data).
 """
@@ -23,7 +28,6 @@ TYPE_BYTE = 0xAE
 SERVICE_SUFFIX = "505433534254"  # "com.jiuan.PT3SBT"
 KEY = bytes.fromhex("ac35343c6dc19bc0e1fe5b753426bb56")  # IdentifyIns2.PT3Key
 
-CMD_SET_TIME = 0x01
 CMD_BATTERY = 0x02
 CMD_UNIT = 0x04
 CMD_COUNT = 0x05
@@ -91,7 +95,7 @@ async def history(session: IHealthSession) -> List[Reading]:
 
 
 async def sync(session: IHealthSession, now: datetime) -> SyncData:
-    """Set the clock, read battery, unit and memory, then wait briefly for a live reading."""
+    """Read battery, unit and memory, then wait briefly for a live reading."""
     live: List[Reading] = []
     state: Dict[str, Any] = {"done": False, "unit": None}
 
@@ -108,7 +112,6 @@ async def sync(session: IHealthSession, now: datetime) -> SyncData:
             state["unit"] = data[0] if data else None
 
     session.unsolicited = on_push
-    await session.request(CMD_SET_TIME, int(now.timestamp()).to_bytes(4, "big"))
     battery = (await session.request(CMD_BATTERY))[:1]
     unit = (await session.request(CMD_UNIT))[:1]
     count = (await session.request(CMD_COUNT))[:1]

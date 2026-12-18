@@ -1,8 +1,10 @@
-"""Tests for the models implemented from the SDK alone (no hardware verification).
+"""Tests for the models beyond the KN-550BT, with fakes built from their specs.
 
 Each fake device runs the real handshake with its model's key and answers as
 its spec says. The tests pin down the exact command sequence, the decoded
 readings, and that no forbidden command (delete, settings, OTA) is ever sent.
+Models not verified on real hardware must not write anything either: their
+clock and measurement commands are forbidden too (UNVERIFIED_WRITES).
 """
 
 from __future__ import annotations
@@ -14,9 +16,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.ihealth_ble import session as session_mod
-from custom_components.ihealth_ble.devices import bg1a, bg1s, bg5s, kd723, po1, pt3sbt
+from custom_components.ihealth_ble.devices import MODELS, bg1a, bg1s, bg5s, hs2s, kd723, po1, pt3sbt
 from custom_components.ihealth_ble.models import DeviceModel, SyncData
 from custom_components.ihealth_ble.session import IHealthSession
+from custom_components.ihealth_ble.transport import HARDWARE_UUID
 
 from .conftest import FakeDevice, h
 
@@ -31,7 +34,7 @@ def short_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
     for mod, names in (
         (bg1a, ("LIVE_SECONDS", "IDLE_SECONDS", "HISTORY_QUIET", "HISTORY_FIRST")),
         (bg1s, ("LIVE_SECONDS",)),
-        (bg5s, ("LIVE_SECONDS", "IDLE_SECONDS")),
+        (hs2s, ("LIVE_SECONDS",)),
         (pt3sbt, ("LIVE_SECONDS",)),
         (po1, ("LIVE_SECONDS",)),
     ):
@@ -40,7 +43,9 @@ def short_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def run_sync(device: FakeDevice, model: DeviceModel) -> SyncData:
+    """Read Device Information, authenticate and sync, as the coordinator does."""
     session = IHealthSession(device, model, TZ)
+    await session.device_info()
     await session.start()
     return await model.sync(session, NOW)
 
@@ -65,6 +70,25 @@ def forbidden(device: FakeDevice, cmds: set[int]) -> None:
     assert not sent, f"forbidden commands sent: {[hex(c) for c in sent]}"
 
 
+# Writes the SDK makes that stay unsent until verified on real hardware:
+# clock sets, and arming a measurement. The README's write table lists the
+# verified ones.
+UNVERIFIED_WRITES = {
+    "BG5S": {0x49, 0x31},
+    "BG1S": {0xA1},
+    "BG1A": {0xA4},
+    "PT3SBT": {0x01},
+    "HS2S": {0x10},
+    "HS2S Pro": {0x10},
+}
+
+
+def test_only_hardware_verified_models_write() -> None:
+    """Flipping `verified` means a write was checked on hardware and documented."""
+    assert {m.model for m in MODELS.values() if m.verified} == {"KN-550BT", "KD-723"}
+    assert not set(UNVERIFIED_WRITES) & {m.model for m in MODELS.values() if m.verified}
+
+
 # ---------- BG1A ----------
 
 BG1A_LOG = h("01000BB800FA000004B00000000A000000140000001E000000280000000005" "0010")
@@ -82,23 +106,26 @@ BG1A_INFO = (
 def bg1a_answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
     if cmd == 0xA0:  # the meter reports the inserted strip as soon as it's connected
         return [(0xA2, h("000001")), (0xA0, BG1A_INFO)]
-    if cmd == 0xA5:  # one stored result: 2026-12-13 08:30:00 local, 120 mg/dL
-        return [(0xA5, h("01") + h("0032B1140800000078") + BG1A_LOG)]
-    if cmd == 0xA4:  # clock set; then the user applies blood
-        return [(0xA4, b""), (0xA2, h("06")), (0xA3, h("00000096") + BG1A_LOG)]
+    if cmd == 0xA5:  # one stored result: 2026-12-13 08:30:00 local, 120 mg/dL;
+        # then the user applies blood
+        return [
+            (0xA5, h("01") + h("0032B1140800000078") + BG1A_LOG),
+            (0xA2, h("06")),
+            (0xA3, h("00000096") + BG1A_LOG),
+        ]
     return None
 
 
 async def test_bg1a_sync() -> None:
-    """Stored and live results, the clock set, every push acknowledged."""
+    """Stored and live results, every push acknowledged, the clock left alone."""
     device = make(bg1a.MODEL, bg1a_answer)
     result = await run_sync(device, bg1a.MODEL)
-    assert device.command_ids == [0xFA, 0xFC, 0xA0, 0xA2, 0xA5, 0xA4, 0xA2, 0xA3]
-    assert device.commands[5] == (0xA4, h("32B16F70"))  # 2026-12-13 15:00:00 local
+    assert device.command_ids == [0xFA, 0xFC, 0xA0, 0xA2, 0xA5, 0xA2, 0xA3]
+    assert device.commands[5] == (0xA2, h("0000"))  # acks
     assert [r.values["glucose"] for r in result.readings] == [120, 150]
     assert result.readings[0].time == datetime(2026, 12, 13, 8, 30, tzinfo=TZ)
     assert result.details["info"]["firmware"] == "1.0.0"
-    forbidden(device, {0xA6, 0xC1, 0xAA, 0xA8})
+    forbidden(device, {0xA6, 0xC1, 0xAA, 0xA8} | UNVERIFIED_WRITES["BG1A"])
 
 
 def test_bg1a_filters_control_solution_and_errors() -> None:
@@ -124,37 +151,32 @@ async def test_bg1a_without_strip_disconnects_quickly() -> None:
             return [(0xA0, BG1A_INFO)]
         if cmd == 0xA5:
             return [(0xA5, h("00"))]
-        if cmd == 0xA4:
-            return [(0xA4, b"")]
         return None
 
     device = make(bg1a.MODEL, answer)
     result = await run_sync(device, bg1a.MODEL)
     assert result.readings == []
-    assert device.command_ids == [0xFA, 0xFC, 0xA0, 0xA5, 0xA4]
+    assert device.command_ids == [0xFA, 0xFC, 0xA0, 0xA5]
 
 
 # ---------- BG1S ----------
 
 
 async def test_bg1s_live_result() -> None:
-    """The BG1S is armed for blood and its pushed result captured and acknowledged."""
+    """The BG1S's pushed result is captured and acknowledged; no mode is set."""
 
     def answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
         if cmd == 0xA0:
-            return [(0xA0, h("500301"))]
-        if cmd == 0xA1:
-            return [(0xA1, h("00")), (0xA4, h("01")), (0xA3, b""), (0xA5, h("000078"))]
+            return [(0xA0, h("500301")), (0xA4, h("01")), (0xA3, b""), (0xA5, h("000078"))]
         return None
 
     device = make(bg1s.MODEL, answer)
     result = await run_sync(device, bg1s.MODEL)
-    assert device.command_ids == [0xFA, 0xFC, 0xA0, 0xA1, 0xA4, 0xA5]
-    assert device.commands[3] == (0xA1, h("0000"))  # blood mode
-    assert device.commands[4] == (0xA4, h("0100"))  # strip ack echoes the status
+    assert device.command_ids == [0xFA, 0xFC, 0xA0, 0xA4, 0xA5]
+    assert device.commands[3] == (0xA4, h("0100"))  # strip ack echoes the status
     assert [r.values["glucose"] for r in result.readings] == [120]
     assert result.details["battery_raw"] == 0x50
-    forbidden(device, {0xA9, 0x10, 0x11})
+    forbidden(device, {0xA9, 0x10, 0x11} | UNVERIFIED_WRITES["BG1S"])
 
 
 def test_bg1s_rejects_control_solution_and_out_of_range() -> None:
@@ -170,9 +192,7 @@ async def test_bg1s_error_ends_the_wait() -> None:
 
     def answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
         if cmd == 0xA0:
-            return [(0xA0, h("500301"))]
-        if cmd == 0xA1:
-            return [(0xA1, h("00")), (0xA2, h("07"))]
+            return [(0xA0, h("500301")), (0xA2, h("07"))]
         return None
 
     device = make(bg1s.MODEL, answer)
@@ -222,16 +242,8 @@ def test_bg5s_drift_correction() -> None:
     assert kept.time == taken
 
 
-def test_bg5s_time_payload() -> None:
-    """UTC fields and the time-zone byte, as in the spec's examples."""
-    berlin = datetime(2026, 12, 13, 11, 20, 30, tzinfo=ZoneInfo("Europe/Berlin"))
-    denver = datetime(2026, 12, 13, 3, 20, 30, tzinfo=ZoneInfo("America/Denver"))
-    assert bg5s.time_payload(berlin) == h("1a0c0d0a141e04")
-    assert bg5s.time_payload(denver) == h("1a0c0d0a141e9c")
-
-
 async def test_bg5s_sync() -> None:
-    """Status, 21 records in two packets, clock, then a live result."""
+    """Status, then 21 records in two packets; pushes acknowledged, nothing written."""
     base = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
     records = [bg5s_record(base + timedelta(hours=i), 90 + i) for i in range(21)]
     clock = NOW.astimezone(timezone.utc)
@@ -242,25 +254,23 @@ async def test_bg5s_sync() -> None:
     def answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
         if cmd == 0x26:
             return [(0x26, status)]
+        if cmd == 0x4B and payload[0] == 0:  # the meter starts charging meanwhile
+            return [(0x4B, bytes([19, 0]) + b"".join(records[:19])), (0x37, b"")]
         if cmd == 0x4B:
             chunk = records[payload[0] * 19 : (payload[0] + 1) * 19]
             return [(0x4B, bytes([len(chunk), payload[0]]) + b"".join(chunk))]
-        if cmd == 0x49:
-            return [(0x49, b"")]
-        if cmd == 0x31:
-            return [(0x31, b""), (0x33, b""), (0x34, b""), (0x36, h("007B"))]
         return None
 
     device = make(bg5s.MODEL, answer, b"com.jiuan.BGV42")
     result = await run_sync(device, bg5s.MODEL)
-    assert device.command_ids == [0xFA, 0xFC, 0x26, 0x4B, 0x4B, 0x49, 0x31, 0x33, 0x36]
-    assert device.commands[6] == (0x31, h("01"))  # blood, never control solution
-    assert device.commands[7] == (0x33, b"")  # short acks
-    assert len(result.readings) == 22
-    assert result.readings[-1].values["glucose"] == 123
+    # The push is handled while waiting for the next packet.
+    assert device.command_ids == [0xFA, 0xFC, 0x26, 0x4B, 0x4B, 0x37]
+    assert device.commands[5] == (0x37, b"")  # short ack
+    assert len(result.readings) == 21
+    assert result.readings[-1].values["glucose"] == 110
     assert (result.battery, result.stored_readings) == (85, 21)
     assert result.details["tz_hours"] == -5.0
-    forbidden(device, {0x43, 0x47, 0x23, 0x25, 0xA0, 0xA1, 0xA2})
+    forbidden(device, {0x43, 0x47, 0x23, 0x25, 0xA0, 0xA1, 0xA2} | UNVERIFIED_WRITES["BG5S"])
 
 
 def test_bg5s_rejects_a_kn550bt() -> None:
@@ -277,8 +287,6 @@ PT3_RECORD = h("0DC00111011201 0C06F7011A5F5F0C2E".replace(" ", ""))  # 35.20 °
 
 
 def pt3_answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
-    if cmd == 0x01:
-        return [(0x01, b"")]
     if cmd == 0x02:
         return [(0x02, h("5A"))]
     if cmd == 0x04:
@@ -293,18 +301,17 @@ def pt3_answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
 
 
 async def test_pt3sbt_sync() -> None:
-    """Clock first, then battery, unit, count, pages until empty, then a live reading."""
+    """Battery, unit, count, pages until empty, then a live reading; no clock set."""
     device = make(pt3sbt.MODEL, pt3_answer)
     result = await run_sync(device, pt3sbt.MODEL)
-    assert device.command_ids == [0xFA, 0xFC, 0x01, 0x02, 0x04, 0x05, 0x06, 0x06, 0x08]
-    assert device.commands[2] == (0x01, int(NOW.timestamp()).to_bytes(4, "big"))
+    assert device.command_ids == [0xFA, 0xFC, 0x02, 0x04, 0x05, 0x06, 0x06, 0x08]
     assert device.commands[-1] == (0x08, h("0000"))
     stored, live = result.readings
     assert stored.values == {"temperature": 35.2, "time_uncertain": False}
     assert stored.time == datetime(2020, 9, 14, 6, 22, 38, tzinfo=timezone.utc)
     assert live.values["temperature"] == 36.9
     assert (result.battery, result.stored_readings) == (90, 1)
-    forbidden(device, {0x07, 0x03, 0x09})
+    forbidden(device, {0x07, 0x03, 0x09} | UNVERIFIED_WRITES["PT3SBT"])
 
 
 def test_pt3sbt_units() -> None:
@@ -410,20 +417,8 @@ def test_po1_sample_from_spec() -> None:
 
 # ---------- HS2S / HS2S Pro ----------
 
-from custom_components.ihealth_ble.devices import hs2s  # noqa: E402
-
 USER_A = bytes(range(16))
 USER_B = bytes(range(16, 32))
-SCALE_INFO = (
-    b"com.jiuan.HS2S02".ljust(16, b"\0")
-    + b"HS2S Pro".ljust(16, b"\0")
-    + b"100"
-    + b"700"
-    + b"iHealth".ljust(16, b"\0")
-    + b"HS2S PRO 11070".ljust(16, b"\0")
-    + b"112233445566".ljust(16, b"\0")
-    + bytes([2, 1, 64])
-)
 
 
 def pro_record(user: int, weight_x100: int, ts: int, fat_x10: int | None = None) -> bytes:
@@ -436,8 +431,8 @@ def pro_record(user: int, weight_x100: int, ts: int, fat_x10: int | None = None)
 
 
 def scale_answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
-    if cmd == 0x10:
-        return [(0x10, SCALE_INFO)]
+    if cmd == 0x11:
+        return [(0x11, h("40"))]
     if cmd == 0x20:
         entry = lambda uid: uid + bytes(12)  # noqa: E731 - 28-byte user entries
         return [(0x20, bytes([2]) + entry(USER_A) + entry(USER_B))]
@@ -458,11 +453,11 @@ def scale_answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
 
 
 async def test_hs2s_pro_sync() -> None:
-    """Clock + info, users paged, anonymous, a re-read after the 'measured' push."""
+    """Battery, users paged, anonymous, a re-read after the 'measured' push; no clock set."""
     device = make(hs2s.HS2S_PRO_MODEL, scale_answer)
     result = await run_sync(device, hs2s.HS2S_PRO_MODEL)
-    assert device.command_ids[:9] == [0xFA, 0xFC, 0x10, 0x20, 0x31, 0x31, 0x31, 0x34, 0x24]
-    assert device.commands[2] == (0x10, int(NOW.timestamp()).to_bytes(4, "big"))
+    assert device.command_ids[:9] == [0xFA, 0xFC, 0x11, 0x20, 0x31, 0x31, 0x31, 0x34, 0x24]
+    assert device.commands[2] == (0x11, b"")
     assert device.commands[4] == (0x31, USER_A + h("0000"))
     assert device.commands[5] == (0x31, USER_A + h("0001"))  # index += count
     assert device.commands[7] == (0x34, h("0000") + bytes(16))
@@ -474,8 +469,34 @@ async def test_hs2s_pro_sync() -> None:
     assert (first_a["body_fat"], first_a["muscle_mass"], first_a["bmi"]) == (22.5, 58.3, 25.7)
     assert first_a["user_slot"] == 1 and result.readings[0].values["user_slot"] == 0
     assert result.battery == 64
-    assert result.details["hardware"] == "7.0.0"
-    forbidden(device, {0x12, 0x13, 0x14, 0x15, 0x16, 0x21, 0x22, 0x23, 0x32, 0x35, 0x43, 0x44, 0x60})
+    forbidden(
+        device,
+        {0x12, 0x13, 0x14, 0x15, 0x16, 0x21, 0x22, 0x23, 0x32, 0x35, 0x43, 0x44, 0x60}
+        | UNVERIFIED_WRITES["HS2S Pro"],
+    )
+
+
+async def test_hs2s_water_correction_gate_from_device_information() -> None:
+    """Hardware 5.0.0, as Device Information reports it, gets the water correction."""
+    record = h(
+        "011f0e01f401fe00000000000000000101 24b0693d39200100".replace(" ", "")
+        + "00e102471f022800b5014a0000005a015e010102a9007200000072 00b30268".replace(" ", "")
+    )
+
+    def answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
+        if cmd == 0x11:
+            return [(0x11, h("40"))]
+        if cmd == 0x20:
+            return [(0x20, h("00"))]
+        if cmd == 0x34:
+            return [(0x34, h("0000") + bytes([1]) + record + h("00"))]
+        return None
+
+    device = make(hs2s.HS2S_MODEL, answer)
+    device.dis[HARDWARE_UUID] = b"500"
+    result = await run_sync(device, hs2s.HS2S_MODEL)
+    assert result.readings[0].values["body_water"] == 55.2 + 5.0
+    forbidden(device, UNVERIFIED_WRITES["HS2S"])
 
 
 def test_hs2s_classic_record_and_water_correction() -> None:

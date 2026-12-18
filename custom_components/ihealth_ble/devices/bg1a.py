@@ -6,7 +6,11 @@ UNVERIFIED: implemented from the SDK (``Bg1aInsSet``, ``Bg1aControl``, iOS
 The meter keeps results taken without a phone and hands them over with 0xA5,
 so it is useful when Home Assistant only reaches it later. iOS notes say it
 only becomes connectable once a strip is inserted; while one is in, the sync
-also stays connected to catch the live result (0xA3).
+also stays connected to catch the live result (0xA3). Pushed messages are
+acknowledged, as the SDK does; nothing else is written.
+
+Not sent until verified on real hardware: 0xA4 (set the clock). Results keep
+the meter's own time, and the iHealth app sets that clock.
 
 Never sent: 0xA6 (delete history), 0xC1 (factory/calibration mode), 0xAA and
 0xA8 (strip code write/query).
@@ -28,7 +32,6 @@ KEY = bytes.fromhex("722005a5009c569b07b6abc1818bc44f")  # IdentifyIns2.Bg1aKey
 CMD_INFO = 0xA0
 CMD_PROCESS = 0xA2  # pushed: strip status, or an error when payload[0] == 7
 CMD_RESULT = 0xA3  # pushed: live result
-CMD_SET_TIME = 0xA4
 CMD_HISTORY = 0xA5
 
 RECORD_SIZE = 42
@@ -83,13 +86,8 @@ def _epoch(tz: tzinfo) -> float:
     return datetime(2000, 1, 1, tzinfo=tz).timestamp()
 
 
-def encode_time(now: datetime, tz: tzinfo) -> bytes:
-    """Clock payload for CMD_SET_TIME."""
-    return max(0, int(now.timestamp() - _epoch(tz))).to_bytes(4, "big")
-
-
 def decode_time(seconds: int, tz: tzinfo) -> datetime:
-    """Inverse of encode_time."""
+    """Meter time (seconds since 2000-01-01 local) to a datetime."""
     return datetime.fromtimestamp(_epoch(tz) + seconds, tz)
 
 
@@ -174,7 +172,7 @@ async def history(session: IHealthSession) -> List[Reading]:
 
 
 async def sync(session: IHealthSession, now: datetime) -> SyncData:
-    """Read stored results, set the clock, then catch a live result if a strip is in."""
+    """Read stored results, then catch a live result if a strip is in."""
     live: List[Reading] = []
     state: Dict[str, Any] = {"strip_in": False, "done": False, "errors": []}
 
@@ -199,7 +197,6 @@ async def sync(session: IHealthSession, now: datetime) -> SyncData:
     session.unsolicited = on_push
     info = parse_info(await session.request(CMD_INFO), session.tz)
     stored = await history(session)
-    await session.request(CMD_SET_TIME, encode_time(now, session.tz))
     await session.listen(
         LIVE_SECONDS if state["strip_in"] else IDLE_SECONDS, lambda: state["done"]
     )

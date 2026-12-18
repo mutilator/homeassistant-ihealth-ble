@@ -5,9 +5,14 @@ UNVERIFIED: implemented from the SDK (``Bg1sInsSet``, ``Bg1sControl``, iOS
 
 The BG1S stores nothing: results only exist as live messages to a connected,
 authenticated host, and applying blood before the connection is an error
-(code 7). So a sync arms a blood measurement (0xA1) and stays connected until
-the result, an error, the strip coming out, or a timeout. Readings are only
-captured when Home Assistant connects before blood is applied.
+(code 7). So a sync reads the status and stays connected until the result,
+an error, the strip coming out, or a timeout, acknowledging what the meter
+pushes. Readings are only captured when Home Assistant connects before blood
+is applied.
+
+Not sent until verified on real hardware: 0xA1 (set the measurement mode).
+The iHealth app sends it before a measurement; whether the meter reports a
+result without it is unknown.
 
 Never sent: 0xA9 (write strip code), 0x10/0x11 (clock commands; 0x11's meaning
 is unknown).
@@ -26,14 +31,13 @@ SERVICE_SUFFIX = "424756343300"  # "com.jiuan.BGV43"
 KEY = bytes.fromhex("7aa4a4f682fdc6859ba7d35bb51c9d29")  # IdentifyIns2.Bg1sKey
 
 CMD_STATUS = 0xA0
-CMD_MODE = 0xA1
 CMD_ERROR = 0xA2  # pushed
 CMD_BLOOD = 0xA3  # pushed: blood detected (not acknowledged)
 CMD_STRIP = 0xA4  # pushed: 1 strip in, 2 strip out
 CMD_RESULT = 0xA5  # pushed: mode | u16 mg/dL
 CMD_TIME_QUERY = 0x13  # pushed for unknown reasons; the SDK acks it
 
-MODE_BLOOD = 0
+MODE_BLOOD = 0  # the mode byte of a result; 1 is control solution
 STRIP_OUT = 2
 LIVE_SECONDS = 150
 # The SDK turns results outside this range into "too low"/"too high" errors.
@@ -62,7 +66,7 @@ def parse_result(data: bytes, when: datetime) -> Optional[Reading]:
 
 
 async def sync(session: IHealthSession, now: datetime) -> SyncData:
-    """Arm a blood measurement and wait for its live result."""
+    """Read the status, then wait for a live result."""
     live: List[Reading] = []
     state: Dict[str, Any] = {"done": False, "errors": []}
 
@@ -87,7 +91,6 @@ async def sync(session: IHealthSession, now: datetime) -> SyncData:
 
     session.unsolicited = on_push
     status = await session.request(CMD_STATUS)
-    await session.request(CMD_MODE, bytes([MODE_BLOOD, 0]))
     await session.listen(LIVE_SECONDS, lambda: state["done"])
     status = status + bytes(max(0, 3 - len(status)))
     return SyncData(

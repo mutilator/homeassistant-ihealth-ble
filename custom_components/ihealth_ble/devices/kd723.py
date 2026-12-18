@@ -1,13 +1,14 @@
 """iHealth KD-723 blood pressure monitor (current hardware, "com.jiuan.BPV30").
 
-UNVERIFIED: implemented from the SDK (``A1InSet_KD723``, ``Bp723Control``, iOS
-``KD723_V2`` library) only. Nobody has run it against a real monitor yet. It
-is a close relative of the KN-550BT: same type byte, its own key and service.
+VERIFIED on real hardware (firmware 1.1.8, hardware 1.1.0), including the
+clock write: a clock that had drifted was corrected. From the SDK
+(``A1InSet_KD723``, ``Bp723Control``, iOS ``KD723_V2`` library). It is a close
+relative of the KN-550BT: same type byte, its own key and service.
 
 Each sync reads function info (versions, clock, 12/24 h display), the stored
 count, then every record (0x41, continued while the "more" flag is set). The
-clock is only set if it has drifted, and the 12/24 h display setting it
-carries is preserved.
+clock (0x23) is only set if it is more than CLOCK_TOLERANCE_SECONDS off, and
+the 12/24 h display setting it carries is sent back unchanged.
 
 Never sent: 0x42 (delete memory), 0x22 (display unit), 0x31/0x37 (start/stop
 a cuff measurement), 0x21 (meaning differs between models).
@@ -152,4 +153,5 @@ MODEL = DeviceModel(
     kinds=(BLOOD_PRESSURE,),
     sync=sync,
     has_battery=False,
+    verified=True,
 )

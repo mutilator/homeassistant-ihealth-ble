@@ -71,6 +71,8 @@ class IHealthSession:
         # Called for every message nobody is waiting for, e.g. live results a
         # device pushes, so the device module can acknowledge and keep them.
         self.unsolicited: Optional[Callable[[int, bytes], Awaitable[None]]] = None
+        # What device_info() last read, for device modules that need it.
+        self.info = DeviceInfo()
 
     def _on_notify(self, _sender: Any, data: bytearray) -> None:
         _LOGGER.debug("<< %s", bytes(data).hex())
@@ -177,4 +179,5 @@ class IHealthSession:
                 values[name] = version_string(raw)
             else:
                 values[name] = raw.rstrip(b"\0").decode("ascii", "replace")
-        return DeviceInfo(**values)
+        self.info = DeviceInfo(**values)
+        return self.info

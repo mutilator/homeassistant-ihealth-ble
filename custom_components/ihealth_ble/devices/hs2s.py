@@ -6,12 +6,18 @@ against a real scale yet.
 
 The scales hold up to 8 users, created by the iHealth app and identified by
 opaque 16-byte ids, plus "anonymous" measurements that matched no user. Each
-sync sends 0x10 (device info; it also sets the clock, which the vendor says to
-do on every connection), lists the users (0x20), reads each user's history
-(0x31, paged) and the anonymous history (0x34, paged), then listens briefly:
-a 0x24 push means a measurement just finished, so everything is read again.
+sync reads the battery (0x11), lists the users (0x20), reads each user's
+history (0x31, paged) and the anonymous history (0x34, paged), then listens
+briefly: a 0x24 push means a measurement just finished, so everything is read
+again. Pushes are acknowledged, as the SDK does; nothing else is written.
 Reading never needs the "specify user" command (0x23), which could overwrite
-a stored profile.
+a stored profile. The hardware revision that gates the body-water correction
+comes from Device Information, as in the SDK.
+
+Not sent until verified on real hardware: 0x10 (device info), because it also
+sets the clock. The vendor says to send it on every connection; until this is
+verified, records keep the scale's own time (set by the iHealth app), and
+those it marks as not time-corrected are flagged time_uncertain.
 
 Never sent: 0x12 (unit), 0x13/0x15/0x16 (broadcast, Bluetooth icon), 0x14,
 0x21/0x22/0x23 (create, delete, specify users), 0x32/0x35 (delete history),
@@ -32,7 +38,7 @@ HS2S_PRO_SUFFIX = "485332533032"  # "com.jiuan.HS2S02"
 HS2S_KEY = bytes.fromhex("2ee5cf42871cf69bd50104c82b80827a")  # IdentifyIns2.Hs2sKey
 HS2S_PRO_KEY = bytes.fromhex("b3c9d23d155fce5e51e7c8a2fed48e89")  # IdentifyIns2.Hs2sProKey
 
-CMD_INFO = 0x10
+CMD_BATTERY = 0x11
 CMD_USERS = 0x20
 CMD_HISTORY = 0x31
 CMD_ANONYMOUS = 0x34
@@ -47,25 +53,6 @@ EARLIEST_VALID = datetime(2015, 1, 1, tzinfo=timezone.utc)
 
 def _u16(b: bytes) -> int:
     return int.from_bytes(b, "big")
-
-
-def _text(raw: bytes) -> str:
-    return raw.split(b"\0", 1)[0][:16].decode("ascii", "replace")
-
-
-def parse_info(data: bytes) -> Dict[str, Any]:
-    """Decode the 89-byte 0x10 reply."""
-    if len(data) < 89:
-        return {}
-    return {
-        "protocol": _text(data[0:16]),
-        "model": _text(data[54:70]),
-        "firmware": ".".join(chr(b) for b in data[32:35]),
-        "hardware": ".".join(chr(b) for b in data[35:38]),
-        "users": data[86],
-        "display_unit": {1: "kg", 2: "lb", 3: "st"}.get(data[87], "unknown"),
-        "battery": data[88],
-    }
 
 
 def parse_users(data: bytes) -> List[bytes]:
@@ -196,7 +183,7 @@ async def read_all(session: IHealthSession, pro: bool, hardware: str) -> List[Re
 
 def _make_sync(pro: bool):  # noqa: ANN202 - returns the model's sync coroutine
     async def sync(session: IHealthSession, now: datetime) -> SyncData:
-        """Device info (sets the clock), every user's and the anonymous history."""
+        """Battery, then every user's and the anonymous history."""
         state = {"measured": False}
 
         async def on_push(cmd: int, data: bytes) -> None:
@@ -206,19 +193,18 @@ def _make_sync(pro: bool):  # noqa: ANN202 - returns the model's sync coroutine
                 state["measured"] = True
 
         session.unsolicited = on_push
-        info = parse_info(await session.request(CMD_INFO, int(now.timestamp()).to_bytes(4, "big")))
-        hardware = info.get("hardware", "")
+        battery = (await session.request(CMD_BATTERY))[:1]
+        hardware = session.info.hardware or ""
         readings = await read_all(session, pro, hardware)
         await session.listen(LIVE_SECONDS, lambda: state["measured"])
         if state["measured"]:
             readings += await read_all(session, pro, hardware)
         readings = dedupe(readings)
-        battery = info.get("battery")
+        level = battery[0] if battery else None
         return SyncData(
             readings=readings,
-            battery=battery if battery is not None and 0 < battery <= 100 else None,
+            battery=level if level is not None and 0 < level <= 100 else None,
             stored_readings=len(readings),
-            details=info,
         )
 
     return sync

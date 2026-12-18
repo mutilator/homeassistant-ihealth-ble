@@ -56,7 +56,6 @@ class IHealthData:
     last_sync: datetime | None = None
     firmware: str | None = None
     hardware: str | None = None
-    details: dict[str, Any] = field(default_factory=dict)
 
 
 class ModelMismatch(IHealthError):
@@ -247,6 +246,9 @@ class IHealthCoordinator(ActiveBluetoothDataUpdateCoordinator[IHealthData]):
 
     # ---------- merging ----------
     def _merge(self, result: SyncData, info: DeviceInfo) -> None:
+        # Device-specific extras go to the debug log only, never to diagnostics:
+        # some of them (e.g. a glucose meter's "above range" error) are health data.
+        _LOGGER.debug("%s: sync details %s", self.address, result.details)
         now = dt_util.now()
         limit = now + timedelta(seconds=MAX_FUTURE_SKEW_SECONDS)
         old = self.data
@@ -269,7 +271,6 @@ class IHealthCoordinator(ActiveBluetoothDataUpdateCoordinator[IHealthData]):
             last_sync=now,
             firmware=info.firmware or old.firmware,
             hardware=info.hardware or old.hardware,
-            details=result.details,
         )
         self._history_seen = True
 

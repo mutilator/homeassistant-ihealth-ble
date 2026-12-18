@@ -9,15 +9,15 @@
 | Device | Type | Status |
 |---|---|---|
 | **KN-550BT** (iHealth Track) | Blood pressure monitor | **Tested** on real hardware (firmware 3.0.8) |
-| KD-723 (current hardware) | Blood pressure monitor | Untested |
+| **KD-723** (current hardware) | Blood pressure monitor | **Tested** on real hardware (firmware 1.1.8) |
 | BG5S (current hardware) | Blood glucose meter | Untested |
 | BG1A | Blood glucose meter | Untested |
-| BG1S | Blood glucose meter | Untested, live readings only (see below) |
+| BG1S | Blood glucose meter | Untested, live readings only, may not report anything (see below) |
 | HS2S, HS2S Pro | Body-composition scales | Untested |
 | PT3SBT | Forehead thermometer | Untested |
 | PO1 | Fingertip pulse oximeter | Untested, live readings only (see below) |
 
-Every device was implemented from iHealth's own Android SDK. They all share the same Bluetooth transport and handshake, and that shared layer is proven on the KN-550BT. What hasn't been tried on real hardware is each untested device's own commands and data formats. If you own one of them, please try it and [open an issue](https://github.com/mutilator/homeassistant-ihealth-ble/issues) with what you see, good or bad. Turn on debug logging first (see Troubleshooting). Diagnostics also say whether a device is tested.
+Every device was implemented from iHealth's own Android SDK. They all share the same Bluetooth transport and handshake, and that shared layer is proven on the KN-550BT and the KD-723. What hasn't been tried on real hardware is each untested device's own commands and data formats. **Untested devices are only read, never written to** (see [What it writes to your devices](#what-it-writes-to-your-devices)). If you own one of them, please try it and [open an issue](https://github.com/mutilator/homeassistant-ihealth-ble/issues) with what you see, good or bad. Turn on debug logging first (see Troubleshooting). Diagnostics also say whether a device is tested.
 
 Older hardware generations that use iHealth's earlier Bluetooth protocol (for example older KN-550BT, KD-723 and BG5S units) are recognised during setup and turned away. Models that use Bluetooth Classic (BP5, BP7) can't work with Home Assistant at all.
 
@@ -38,15 +38,27 @@ Older hardware generations that use iHealth's earlier Bluetooth protocol (for ex
 
 iHealth devices sleep almost all of the time and can't be reached then. When you use one, it wakes up and advertises over Bluetooth for a short while. Home Assistant connects as soon as it sees the device, and again at most every 30 seconds while it stays awake. Each time it authenticates with the device's handshake, then:
 
-- **Devices with a memory** (KN-550BT, KD-723, BG5S, BG1A, HS2S, HS2S Pro, PT3SBT) download every stored reading, so readings taken while Home Assistant was out of reach arrive at the next wake-up. Most also get their clock set, as the iHealth app does. The KD-723 only gets its clock set if it has drifted, and its 12/24-hour display setting is kept.
+- **Devices with a memory** (KN-550BT, KD-723, BG5S, BG1A, HS2S, HS2S Pro, PT3SBT) download every stored reading, so readings taken while Home Assistant was out of reach arrive at the next wake-up.
+- **Clocks:** the KN-550BT and KD-723 get their clock set, as the iHealth app does. The KD-723 only gets it set if it is more than 2 minutes off, and its 12/24-hour display setting is sent back unchanged. Untested devices keep whatever time the iHealth app last set. If it was never set, their readings may carry the wrong time, and devices that flag this show it as `time_uncertain`.
 - **The BG1S glucose meter and the PO1 oximeter have no memory.** Home Assistant stays connected and catches the result live:
-  - **BG1S:** it only reports to a device that connected *before* blood was applied. Insert the strip, wait until Home Assistant has connected, then apply blood.
+  - **BG1S:** it only reports to a device that connected *before* blood was applied. Insert the strip, wait until Home Assistant has connected, then apply blood. The iHealth app also sends a measurement-mode command first. This integration doesn't send it until someone confirms it on real hardware, so the BG1S may not report a result at all.
   - **PO1:** Home Assistant records the median once SpO2 and pulse have settled.
-- **Glucose meters and the thermometer** also catch a result taken while Home Assistant is connected.
+- **The BG1A glucose meter and the thermometer** also catch a result taken while Home Assistant is connected.
 
 Polling stops while the device sleeps, so nothing drains its batteries. On the KN-550BT this was measured: Home Assistant's connections don't keep it awake.
 
 **Nothing is ever erased.** Devices keep their readings after a sync, so the iHealth app still gets everything. The integration never sends any delete, reset, settings, calibration or firmware-update command. The tests check this for every device.
+
+## What it writes to your devices
+
+Reading a device takes the authentication handshake, read requests, and acknowledgements of messages the device pushes. iHealth's SDK sends these too, and in the SDK none of them changes a setting or stored data. Beyond that, the integration only sends writes that were checked on real hardware:
+
+| Device | Write | When | Checked on | Observed effect |
+|---|---|---|---|---|
+| KN-550BT | Set the clock (command `0x21`, sent with the function-info query) | Every sync | Firmware 3.0.8 | The clock had been running 20 minutes fast and was correct after the sync. |
+| KD-723 | Set the clock (command `0x23`), with the 12/24-hour display flag the monitor reported | Only when the clock is more than 2 minutes off | Firmware 1.1.8, hardware 1.1.0 | A clock that had drifted was corrected. |
+
+**Every other device is read-only.** iHealth's SDK also sets the clock on the BG5S (`0x49`), BG1A (`0xA4`), PT3SBT (`0x01`), HS2S and HS2S Pro (`0x10`), and arms a measurement on the BG5S (`0x31`) and BG1S (`0xA1`). The integration sends none of these until someone has checked them on that device. The tests fail if an untested device sends any of them.
 
 ## Entities
 
@@ -119,7 +131,7 @@ None of these devices uses Bluetooth pairing or encryption. Their only protectio
 - Readings travel in plain text, so a nearby radio sniffer can record them during any sync, including syncs with the iHealth app.
 - Devices advertise with a fixed address, so anyone who has seen one once can recognise it again.
 
-When reporting issues, don't post unredacted debug logs, because they contain your readings.
+Diagnostics downloads leave out your readings and the device's address and name. Debug logs contain your readings, so don't post them unredacted.
 
 ## Troubleshooting
 

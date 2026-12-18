@@ -5,20 +5,24 @@ UNVERIFIED: implemented from the SDK (``Bg5sInsSet``, ``Bg5sControl``, iOS
 
 It advertises the same service as the KN-550BT; the SDK tells them apart only
 by the KN-550BT's name. Each sync reads the status (battery, clock, record
-count), downloads stored results (0x4B, 19 per packet), sets the clock (0x49,
-UTC plus a time-zone byte), then arms a blood measurement (0x31 01) and waits
-briefly for a live result.
+count) and downloads stored results (0x4B, 19 per packet). It writes nothing:
+pushed events are only acknowledged, as the SDK does.
+
+Not sent until verified on real hardware: 0x49 (set the clock) and 0x31 (arm
+a measurement), so nothing is caught live. The sync is short, and the meter
+stores measurements taken while no host is connected; they arrive at the
+next sync.
 
 Never sent: 0x43 (delete records), 0x47 (reset strip counter), 0x23 (unit),
 0x25 (strip code table; the SDK sends it on its own, we don't), 0xA0/0xA1/0xA2
-(offline mode, Bluetooth off, display mode), 0x31 02 (control solution).
+(offline mode, Bluetooth off, display mode).
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import List, Optional
 
 from ..models import GLUCOSE, DeviceModel, Reading, SyncData, dedupe
 from ..session import IHealthError, IHealthSession
@@ -29,36 +33,18 @@ KEY = bytes.fromhex("748fa3a542cb02a746ffbfe07c61b866")  # IdentifyIns2.BG5SKey
 
 CMD_STATUS = 0x26
 CMD_RECORDS = 0x4B
-CMD_SET_TIME = 0x49
-CMD_MEASURE = 0x31
-CMD_ERROR = 0x2C  # pushed
+# Pushed by the meter. All but CMD_BLOOD are acknowledged, as the SDK does.
+CMD_ERROR = 0x2C
 CMD_STRIP_IN = 0x33
-CMD_BLOOD = 0x34  # pushed, not acknowledged
+CMD_BLOOD = 0x34
 CMD_STRIP_OUT = 0x35
 CMD_RESULT = 0x36
 CMD_CHARGE_START = 0x37
 CMD_CHARGE_END = 0x38
 ACKED = {CMD_ERROR, CMD_STRIP_IN, CMD_STRIP_OUT, CMD_RESULT, CMD_CHARGE_START, CMD_CHARGE_END}
 
-MODE_BLOOD = 1
 RECORD_SIZE = 7
 PER_PACKET = 19
-LIVE_SECONDS = 120
-IDLE_SECONDS = 3
-
-ERRORS = {
-    0: "Low battery",
-    1: "Strip pulled out during measurement",
-    2: "Invalid reference voltage",
-    3: "Strip already used, or moisture detected",
-    4: "Memory data error",
-    5: "Temperature too low",
-    6: "Temperature too high",
-    7: "Bluetooth module failure",
-    8: "Result below range (LO)",
-    9: "Result above range (HI)",
-    10: "Factory error",
-}
 
 
 @dataclass(frozen=True)
@@ -76,11 +62,6 @@ class Status:
 def _tz_hours(byte: int) -> float:
     """Time-zone byte: bit 7 = negative, bits 0-6 = quarter hours."""
     return (-1 if byte & 0x80 else 1) * (byte & 0x7F) / 4
-
-
-def _tz_byte(offset: Optional[timedelta]) -> int:
-    quarters = round((offset or timedelta()).total_seconds() / 900)
-    return (0x80 if quarters < 0 else 0) | min(abs(quarters), 0x7F)
 
 
 def parse_status(data: bytes) -> Optional[Status]:
@@ -145,54 +126,22 @@ async def records(session: IHealthSession, status: Status, now: datetime) -> Lis
     return readings
 
 
-def time_payload(now: datetime) -> bytes:
-    """CMD_SET_TIME payload: UTC fields plus the local time-zone byte."""
-    utc = now.astimezone(timezone.utc)
-    return bytes(
-        [utc.year - 2000, utc.month, utc.day, utc.hour, utc.minute, utc.second,
-         _tz_byte(now.utcoffset())]
-    )
-
-
 async def sync(session: IHealthSession, now: datetime) -> SyncData:
-    """Status, stored records, clock, then a short wait for a live result."""
-    live: List[Reading] = []
-    state: Dict[str, Any] = {"strip_in": False, "done": False, "errors": []}
+    """Status and stored records."""
 
-    async def on_push(cmd: int, data: bytes) -> None:
+    async def ack(cmd: int, data: bytes) -> None:
         if cmd in ACKED:
             await session.send(cmd)
-        if cmd == CMD_STRIP_IN:
-            state["strip_in"] = True
-        elif cmd == CMD_STRIP_OUT:
-            state["strip_in"], state["done"] = False, True
-        elif cmd == CMD_RESULT and len(data) >= 2:
-            value = int.from_bytes(data[0:2], "big")
-            if value:
-                live.append(
-                    Reading(GLUCOSE, datetime.now(session.tz), {"glucose": value, "time_uncertain": False})
-                )
-            state["done"] = True
-        elif cmd == CMD_ERROR:
-            code = data[0] if data else -1
-            state["errors"].append(f"{code}: {ERRORS.get(code, 'unknown')}")
-            state["done"] = True
 
-    session.unsolicited = on_push
+    session.unsolicited = ack
     status = parse_status(await session.request(CMD_STATUS, b"\0\0\0"))
     if status is None:
         raise IHealthError("BG5S status reply too short")
     stored = await records(session, status, now) if status.stored else []
-    await session.request(CMD_SET_TIME, time_payload(now))
-    await session.request(CMD_MEASURE, bytes([MODE_BLOOD]))
-    await session.listen(IDLE_SECONDS, lambda: state["done"] or state["strip_in"])
-    if state["strip_in"]:
-        await session.listen(LIVE_SECONDS, lambda: state["done"])
     details = asdict(status)
     details["clock"] = status.clock.isoformat() if status.clock else None
-    details["errors"] = state["errors"]
     return SyncData(
-        readings=dedupe(stored + live),
+        readings=dedupe(stored),
         battery=status.battery,
         stored_readings=status.stored,
         details=details,
