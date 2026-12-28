@@ -383,6 +383,34 @@ async def test_kd723_clock_left_alone_when_right() -> None:
     assert result.readings == []
 
 
+def kd723_with_info(info: bytes) -> FakeDevice:
+    """A KD-723 that answers the function-info query with `info`."""
+
+    def answer(device: FakeDevice, cmd: int, payload: bytes) -> Any:
+        return [(0x24, info)] if cmd == 0x24 else kd723_answer(device, cmd, payload)
+
+    return make(kd723.MODEL, answer)
+
+
+@pytest.mark.parametrize("size", [0, 11, 16, 17])
+async def test_kd723_clock_not_written_without_display_setting(size: int) -> None:
+    """A reply too short for the 12/24 h flag never leads to a guessed clock write."""
+    device = kd723_with_info(KD723_INFO[:size])
+    result = await run_sync(device, kd723.MODEL)
+    assert 0x23 not in device.command_ids
+    assert result.details["function_info"]["clock"] is None
+    assert result.details["function_info"]["hour24"] is None
+    assert len(result.readings) == 3  # the readings still arrive
+
+
+@pytest.mark.parametrize(("flag", "sent"), [(0, "00"), (1, "01")])
+async def test_kd723_clock_write_keeps_display_setting(flag: int, sent: str) -> None:
+    """The shortest reply with the 12/24 h flag is enough, and the flag is sent back."""
+    device = kd723_with_info(KD723_INFO[:17] + bytes([flag]))
+    await run_sync(device, kd723.MODEL)
+    assert device.commands[-1] == (0x23, h("1a0c0d0f0000" + sent))
+
+
 # ---------- PO1 ----------
 
 

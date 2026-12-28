@@ -8,7 +8,8 @@ relative of the KN-550BT: same type byte, its own key and service.
 Each sync reads function info (versions, clock, 12/24 h display), the stored
 count, then every record (0x41, continued while the "more" flag is set). The
 clock (0x23) is only set if it is more than CLOCK_TOLERANCE_SECONDS off, and
-the 12/24 h display setting it carries is sent back unchanged.
+the 12/24 h display setting it carries is sent back unchanged. If the monitor
+didn't report that setting, the clock is left alone.
 
 Never sent: 0x42 (delete memory), 0x22 (display unit), 0x31/0x37 (start/stop
 a cuff measurement), 0x21 (meaning differs between models).
@@ -36,6 +37,7 @@ USER = 0  # the SDK always reads user 0
 RECORD_SIZE = 12
 MAX_PACKETS = 100
 CLOCK_TOLERANCE_SECONDS = 120
+CLOCK_INFO_SIZE = 18  # function info up to the clock (11-16) and the 12/24 h flag (17)
 
 
 @dataclass(frozen=True)
@@ -44,7 +46,7 @@ class FunctionInfo:
 
     capacity: int
     clock: Optional[str]
-    hour24: bool
+    hour24: Optional[bool]  # None if the reply was too short to include it
     firmware: str
     hardware: str
     protocol: str
@@ -63,13 +65,18 @@ def _local(b: bytes, tz: tzinfo) -> Optional[datetime]:
 
 
 def parse_function_info(data: bytes, tz: tzinfo) -> FunctionInfo:
-    """Decode the >=107-byte function-info reply."""
+    """Decode the >=107-byte function-info reply.
+
+    A short reply is padded, but its clock and 12/24 h flag are then None
+    instead of being read from the padding.
+    """
+    has_clock = len(data) >= CLOCK_INFO_SIZE
     data = data + bytes(max(0, 107 - len(data)))
-    clock = _local(data[11:17], tz)
+    clock = _local(data[11:17], tz) if has_clock else None
     return FunctionInfo(
         capacity=data[7] * 256 + data[3],
         clock=clock.isoformat() if clock else None,
-        hour24=data[17] == 0,
+        hour24=data[17] == 0 if has_clock else None,
         firmware=".".join(chr(b) for b in data[53:56]),
         hardware=".".join(chr(b) for b in data[56:59]),
         protocol=_text(data[21:37]),
@@ -138,7 +145,9 @@ async def sync(session: IHealthSession, now: datetime) -> SyncData:
     count = parse_count(await session.request(CMD_COUNT, bytes([USER])))
     readings = await history(session) if count else []
     clock = datetime.fromisoformat(info.clock) if info.clock else None
-    if clock is None or abs((clock - now).total_seconds()) > CLOCK_TOLERANCE_SECONDS:
+    drifted = clock is None or abs((clock - now).total_seconds()) > CLOCK_TOLERANCE_SECONDS
+    # The write also sets the 12/24 h display, so never send it without knowing that setting.
+    if drifted and info.hour24 is not None:
         await session.request(CMD_SET_TIME, time_payload(now.astimezone(session.tz), info.hour24))
     return SyncData(readings=readings, stored_readings=count, details={"function_info": asdict(info)})
 

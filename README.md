@@ -1,6 +1,6 @@
 # iHealth Bluetooth integration for Home Assistant
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/custom-components/hacs)
+[![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
 
 `ihealth_ble` is a _custom component_ for [Home Assistant](https://www.home-assistant.io/). It reads blood pressure, blood glucose, weight and body composition, body temperature and blood oxygen from **iHealth** health devices over Bluetooth, locally, with no iHealth account or cloud.
 
@@ -30,9 +30,33 @@ Older hardware generations that use iHealth's earlier Bluetooth protocol (for ex
 
 ## Installation
 
-1. In HACS, add this repository as a custom repository (category: Integration), then install **iHealth Bluetooth**. To install manually instead, copy `custom_components/ihealth_ble` into your `config/custom_components/` folder.
+### Home Assistant Marketplace (recommended)
+
+The Marketplace is built into Home Assistant 2026.11 and newer.
+
+[![Open this repository on your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mutilator&repository=homeassistant-ihealth-ble&category=integration)
+
+1. Use the button above (it says HACS, but opens the Marketplace), or go to **Settings → Marketplace** and search for **iHealth Bluetooth**.
+2. Open it and select **Install**, then **Install** again to confirm.
+3. Restart Home Assistant. It only starts discovering iHealth devices automatically after a restart.
+4. [Add your device](#add-your-device).
+
+### HACS (Home Assistant 2025.8 to 2026.10)
+
+1. Use the button above, or open **HACS** and search for **iHealth Bluetooth**. You don't need to add a custom repository.
+2. Select **Download**.
+3. Restart Home Assistant.
+4. [Add your device](#add-your-device).
+
+### Manual
+
+1. Copy `custom_components/ihealth_ble` into your `config/custom_components/` folder.
 2. Restart Home Assistant.
-3. **Wake the device** by using it or pressing its button. It is then discovered automatically: go to **Settings → Devices & services** and confirm it. You can also add it by hand with **Add integration → iHealth Bluetooth** while it is awake.
+3. [Add your device](#add-your-device).
+
+### Add your device
+
+**Wake the device** by using it or pressing its button. It is then discovered automatically: go to **Settings → Devices & services** and confirm it. You can also add it by hand with **Add integration → iHealth Bluetooth** while it is awake.
 
 ## How it works
 

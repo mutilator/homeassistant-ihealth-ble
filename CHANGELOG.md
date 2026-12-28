@@ -5,6 +5,16 @@ All notable changes to the iHealth Bluetooth Home Assistant integration will be 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1]
+
+### Changed
+
+- The README's install instructions start with the Home Assistant Marketplace, followed by HACS and manual installation.
+
+### Fixed
+
+- KD-723: the clock is no longer set if the monitor's reply is too short to include its 12/24-hour display setting. Before, such a reply could have switched the display to 24-hour.
+
 ## [1.1.0]
 
 ### Changed
